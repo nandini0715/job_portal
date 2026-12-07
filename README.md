@@ -19,7 +19,7 @@ Demo emails: `graduate@demo.local`, `employer@demo.local`, `admin@demo.local`. A
 
 All accounts on one installation share its local job listings. Different phones and emulators do not synchronize. To demonstrate recruitment, switch between employer, admin and graduate accounts on the same device. Clearing app storage or uninstalling deletes its local data. Backups are disabled.
 
-The former Flask database and code under `backend/` remain untouched as a backup/reference. They are not used, imported or synchronized by this app. Existing remote sessions are ignored; sign in to the new local accounts. This is a new local database, not a migration of previous server accounts or records.
+The unused server code and setup files have been removed. Previous server data is retained privately under `.local-backup/legacy-backend/`, excluded from Git. It is not imported or synchronized by the Android app. Sign in to the local accounts on your device.
 
 ## Features
 
@@ -50,7 +50,7 @@ APK: `android/app/build/outputs/apk/debug/app-debug.apk`.
 
 The user selected a fully local SQLite implementation. The synopsis should therefore describe a three-layer **on-device** architecture: Android presentation → Kotlin business logic → SQLite. Remove Flask, REST APIs, JSON network responses, Retrofit and Postman from the current implementation description. Kotlin is the language; SQLite is the database, not a language. AndroidX Core is used for main-thread dispatch. Native SQLite APIs perform CRUD.
 
-See `docs/LOCAL_DESIGN.md` for the schema, requirements and workflow diagrams. The old API documentation and setup notes are explicitly archived. No backend service is required for this version.
+See `docs/LOCAL_DESIGN.md` for the schema, requirements and workflow diagrams. No backend service is required for this version.
 
 Validation completed: `assembleDebug lintDebug connectedDebugAndroidTest` succeeded on the Pixel 9 emulator; all 7 SQLite instrumentation tests passed. Lint reports no errors (SDK/localization warnings remain).
 Local admin login, dashboard counts and the employer-assignment field in Add vacancy were also checked on the emulator. The unsaved test form was discarded.

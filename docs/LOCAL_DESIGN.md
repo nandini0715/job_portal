@@ -1,6 +1,6 @@
 # Local SQLite project specification
 
-This document describes the implemented local edition selected by the project owner. The prior Flask prototype remains in the repository for reference only.
+This document describes the implemented local edition selected by the project owner. The unused server implementation has been removed; this repository contains the local Android implementation.
 
 ## Scope and SRS
 
@@ -48,7 +48,7 @@ LocalStore preserves internal command names and JSON data objects to reuse the e
 - `saved_jobs`: graduate_id and job_id composite primary key.
 - `sessions`: token_hash, user_id, expires_at.
 
-Deleting a vacancy cascades to its applications and bookmarks. Deleting an application is an explicit administrative reset: the graduate can submit again if the role remains active. Closing a vacancy preserves its records. Only the app's local data is affected; the old Flask database is independent.
+Deleting a vacancy cascades to its applications and bookmarks. Deleting an application is an explicit administrative reset: the graduate can submit again if the role remains active. Closing a vacancy preserves its records. Only the app's local data is affected; previous server data is retained in a private, Git-ignored local backup.
 
 ```mermaid
 classDiagram

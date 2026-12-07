@@ -12,3 +12,6 @@ backend/uploads/
 .DS_Store
 
 .kotlin/
+
+# Private data retained from the retired backend
+.local-backup/
