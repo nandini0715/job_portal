@@ -10,3 +10,5 @@ __pycache__/
 backend/instance/
 backend/uploads/
 .DS_Store
+
+.kotlin/

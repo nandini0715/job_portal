@@ -12,12 +12,13 @@ import android.text.InputType
 import android.view.View
 import android.view.WindowInsets
 import android.widget.*
+import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private val api = Api()
+    private val store by lazy { LocalStore(this) }
     private val worker = Executors.newSingleThreadExecutor()
     private lateinit var content: LinearLayout
     private lateinit var navigation: LinearLayout
@@ -32,6 +33,7 @@ class MainActivity : Activity() {
     private var lastQuery = ""
     private var lastLocation = ""
     private var lastKind = "All types"
+    private var lastCategory = "All categories"
     private var applicationFilter = "All statuses"
     private var draftJob: JSONObject? = null
     private var draftIntroduction = ""
@@ -50,7 +52,6 @@ class MainActivity : Activity() {
     private var applicantJobId = 0
     private var adminFilter = "all"
     private var employerPosting = false
-    private val prefs by lazy { getSharedPreferences("portal", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -64,22 +65,17 @@ class MainActivity : Activity() {
         navigation = findViewById(R.id.navigation)
         progress = findViewById(R.id.progress)
         account = findViewById(R.id.account)
-        api.baseUrl = prefs.getString("server", api.baseUrl)!!
-        if (api.baseUrl == "http://10.0.2.2:5000/api") {
-            api.baseUrl = "http://10.0.2.2:5001/api"
-            prefs.edit().putString("server", api.baseUrl).apply()
-        }
         account.isAllCaps = false
         account.stateListAnimator = null
         account.background = rounded(Color.WHITE, 12, Color.rgb(223, 230, 224))
         account.setTextColor(green)
-        // Restore encrypted sessions and validate them with the backend.
+        // Restore an encrypted session for this device’s SQLite database.
         account.setOnClickListener {
             if (busy) return@setOnClickListener
             if (page == "apply") { cancelApplication(); return@setOnClickListener }
             if (page in listOf("edit", "preview")) { cancelJobDraft(); return@setOnClickListener }
-            if (user == null) serverDialog() else AlertDialog.Builder(this).setItems(arrayOf("My profile", "Server settings", "Log out")) { _, which ->
-                if (which == 0) profile() else if (which == 1) serverDialog() else { clearSession(); login() }
+            if (user == null) storageInfo() else AlertDialog.Builder(this).setItems(arrayOf("My profile", "Local storage", "Log out")) { _, which ->
+                if (which == 0) profile() else if (which == 1) storageInfo() else { task({ store.execute("/auth/logout", "POST") }) { clearSession(); login() } }
             }.show()
         }
         pendingResumeUser = savedInstanceState?.getInt("resumeUser") ?: 0
@@ -87,17 +83,17 @@ class MainActivity : Activity() {
     }
 
     private fun clearSession() {
-        captureForm = null; session.clear(); api.token = ""; user = null
+        captureForm = null; session.clear(); store.token = ""; user = null
         savedIds.clear(); appliedIds.clear(); draftJob = null; applyStep = 0
         selectedJob = null; jobDraft = null; profileDraft = null; onboarding = false
-        lastQuery = ""; lastLocation = ""; lastKind = "All types"; applicationFilter = "All statuses"
+        lastQuery = ""; lastLocation = ""; lastKind = "All types"; lastCategory = "All categories"; applicationFilter = "All statuses"
         employerPosting = false; applicantJobId = 0
     }
     private fun saveWorkflow() {
         captureForm?.invoke()
-        if (user == null || api.token.isBlank()) return
+        if (user == null || store.token.isBlank()) return
         val state = JSONObject().put("page", page).put("onboarding", onboarding).put("q", lastQuery)
-            .put("location", lastLocation).put("kind", lastKind).put("applicationFilter", applicationFilter)
+            .put("location", lastLocation).put("kind", lastKind).put("category", lastCategory).put("applicationFilter", applicationFilter)
             .put("draftJob", draftJob).put("introduction", draftIntroduction).put("availability", draftAvailability)
             .put("applyStep", applyStep).put("selectedJob", selectedJob).put("detailOrigin", detailOrigin)
             .put("jobDraft", jobDraft).put("editingId", jobEditingId).put("profileDraft", profileDraft)
@@ -106,15 +102,15 @@ class MainActivity : Activity() {
     }
     override fun onPause() { saveWorkflow(); super.onPause() }
     private fun restoreSession() {
-        api.token = session.get("token") ?: ""
-        if (api.token.isBlank()) { login(); return }
+        store.token = session.get("token") ?: ""
+        if (store.token.isBlank()) { login(); return }
         screen("Welcome back.", "Restoring your session…", "restore")
-        button(content, "Retry connection", true) { restoreSession() }
+        button(content, "Retry", true) { restoreSession() }
         task({
-            val response = api.request("/me")
+            val response = store.execute("/me")
             if (response.getJSONObject("user").getString("role") == "graduate") {
-                response.put("saved", api.request("/saved-jobs").getJSONArray("jobs"))
-                response.put("applications", api.request("/applications").getJSONArray("applications"))
+                response.put("saved", store.execute("/saved-jobs").getJSONArray("jobs"))
+                response.put("applications", store.execute("/applications").getJSONArray("applications"))
             }
             response
         }) { response ->
@@ -124,7 +120,7 @@ class MainActivity : Activity() {
             each(response.optJSONArray("applications") ?: JSONArray()) { appliedIds.add(it.getJSONObject("job").getInt("id")) }
             val state = runCatching { JSONObject(session.get("state") ?: "{}") }.getOrDefault(JSONObject())
             onboarding = state.optBoolean("onboarding")
-            lastQuery = state.optString("q"); lastLocation = state.optString("location"); lastKind = state.optString("kind", "All types")
+            lastQuery = state.optString("q"); lastLocation = state.optString("location"); lastKind = state.optString("kind", "All types"); lastCategory = state.optString("category", "All categories")
             applicationFilter = state.optString("applicationFilter", "All statuses")
             draftJob = state.optJSONObject("draftJob"); draftIntroduction = state.optString("introduction")
             draftAvailability = state.optString("availability", "Immediately"); applyStep = state.optInt("applyStep", 1)
@@ -251,7 +247,7 @@ class MainActivity : Activity() {
         captureForm?.invoke(); captureForm = null
         page = key; content.removeAllViews(); navigation.removeAllViews()
         findViewById<ScrollView>(R.id.scroll).scrollTo(0, 0)
-        account.text = if (user == null) "Server" else "Account"
+        account.text = if (user == null) "Local mode" else "Account"
         navigation.visibility = if (user == null) View.GONE else View.VISIBLE
         text(content, if (user == null) "YOUR CAREER STARTS HERE" else "${user!!.getString("role").uppercase()} SPACE", 11f, true).setTextColor(green)
         text(content, title, 25f, true); text(content, subtitle, 14f).setPadding(0, dp(2), 0, dp(16))
@@ -281,15 +277,15 @@ class MainActivity : Activity() {
         busy = true; progress.visibility = View.VISIBLE
         worker.execute {
             val result = runCatching(work)
-            runOnUiThread {
-                if (isDestroyed || isFinishing) return@runOnUiThread
+            ContextCompat.getMainExecutor(this).execute {
+                if (isDestroyed || isFinishing) return@execute
                 busy = false; progress.visibility = View.INVISIBLE
                 result.fold(done) { error ->
-                    if (error is ApiException && error.status == 401) {
+                    if (error is StoreException && error.status == 401) {
                         clearSession(); login()
                     }
                     AlertDialog.Builder(this).setTitle("Couldn't complete request")
-                        .setMessage(if (error is java.io.IOException) "Cannot reach the server. Start the Flask backend on your computer and check the Server address. Emulator default: http://10.0.2.2:5001/api" else error.message ?: "Please try again.")
+                        .setMessage(error.message ?: "Unable to read or save local data. Please try again.")
                         .setPositiveButton("OK", null).show()
                 }
             }
@@ -300,15 +296,10 @@ class MainActivity : Activity() {
     private fun notice(message: String) { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
     private fun home() { when (user!!.getString("role")) { "graduate" -> jobs(lastQuery, lastLocation, lastKind); "employer" -> employerHome(); else -> admin() } }
 
-    private fun serverDialog() {
-        val value = EditText(this).apply { setText(api.baseUrl); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
-        AlertDialog.Builder(this).setTitle("Backend API address").setMessage("Emulator: http://10.0.2.2:5001/api\nPhysical phone: use your computer's LAN IP. HTTP is enabled in debug builds only.")
-            .setView(value).setPositiveButton("Save") { _, _ ->
-                val address = value.text.toString().trim().trimEnd('/')
-                val parsed = Uri.parse(address)
-                if (parsed.scheme !in listOf("http", "https") || parsed.host.isNullOrBlank()) notice("Enter a valid HTTP or HTTPS URL.")
-                else { api.baseUrl = address; prefs.edit().putString("server", address).apply(); clearSession(); login(); notice("Server saved. Please sign in.") }
-            }.setNegativeButton("Cancel", null).show()
+    private fun storageInfo() {
+        AlertDialog.Builder(this).setTitle("Stored on this device")
+            .setMessage("Accounts, jobs, applications and PDF resumes are saved in this app’s SQLite database. No server or internet connection is required. Other devices do not share these records. Uninstalling the app or clearing its storage deletes local data.")
+            .setPositiveButton("OK", null).show()
     }
 
     private fun login(register: Boolean = false) {
@@ -323,33 +314,34 @@ class MainActivity : Activity() {
         button(box, if (register) "Create account" else "Sign in", true) {
             val data = json("email" to email.text.toString(), "password" to password.text.toString())
             if (register) { data.put("name", name!!.text.toString()); data.put("role", role!!.selectedItem.toString()); data.put("company", company!!.text.toString()) }
-            task({ api.request(if (register) "/auth/register" else "/auth/login", "POST", data) }) {
-                api.token = it.getString("token"); session.put("token", api.token); user = it.getJSONObject("user"); onboarding = register; if (register) profile() else home(); saveWorkflow()
+            task({ store.execute(if (register) "/auth/register" else "/auth/login", "POST", data) }) {
+                store.token = it.getString("token"); session.put("token", store.token); user = it.getJSONObject("user"); onboarding = register; if (register) profile() else home(); saveWorkflow()
             }
         }
         button(box, if (register) "Already registered? Sign in" else "New here? Create an account") { login(!register) }
         text(content, "Built for fresh graduates\nSearch by skills, find your fit, and follow every application in one place.", 16f)
-        text(content, "College mini-project • Demonstration data only", 12f)
+        text(content, "Offline college demo • Data stays on this device", 12f)
     }
 
-    private fun jobs(q: String = "", location: String = "", kind: String = "All types") {
+    private fun jobs(q: String = "", location: String = "", kind: String = "All types", category: String = lastCategory) {
         screen("Find your next step.", "Hi ${user!!.getString("name").substringBefore(" ")}, your career starts with one opportunity.", "jobs")
-        lastQuery = q; lastLocation = location; lastKind = kind
+        lastQuery = q; lastLocation = location; lastKind = kind; lastCategory = category
         val search = input(content, "Search title or skills", q)
         val filters = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        button(content, if (location.isNotBlank() || kind != "All types") "Filters • $kind ${location}" else "Refine by location & job type") {
+        button(content, if (location.isNotBlank() || kind != "All types" || category != "All categories") "Filters • $category · $kind $location" else "Refine by category, location & type") {
             filters.visibility = if (filters.visibility == View.GONE) View.VISIBLE else View.GONE
         }
         content.addView(filters)
         val place = input(filters, "Location", location)
         val type = select(filters, "Job type", arrayOf("All types", "Full-time", "Part-time", "Internship", "Contract"), kind)
-        captureForm = { lastQuery = search.text.toString(); lastLocation = place.text.toString(); lastKind = type.selectedItem.toString() }
-        button(content, "Find opportunities", true) { jobs(search.text.toString(), place.text.toString(), type.selectedItem.toString()) }
-        val path = "/jobs?q=${Uri.encode(q)}&location=${Uri.encode(location)}&job_type=${Uri.encode(if (kind == "All types") "" else kind)}"
+        val categoryChoice = select(filters, "Category", arrayOf("All categories") + LocalStore.CATEGORIES, category)
+        captureForm = { lastQuery = search.text.toString(); lastLocation = place.text.toString(); lastKind = type.selectedItem.toString(); lastCategory = categoryChoice.selectedItem.toString() }
+        button(content, "Find opportunities", true) { jobs(search.text.toString(), place.text.toString(), type.selectedItem.toString(), categoryChoice.selectedItem.toString()) }
+        val path = "/jobs?q=${Uri.encode(q)}&location=${Uri.encode(location)}&job_type=${Uri.encode(if (kind == "All types") "" else kind)}&category=${Uri.encode(if (category == "All categories") "" else category)}"
         task({
-            val saved = api.request("/saved-jobs").getJSONArray("jobs")
-            val applied = api.request("/applications").getJSONArray("applications")
-            Triple(api.request(path).getJSONArray("jobs"), saved, applied)
+            val saved = store.execute("/saved-jobs").getJSONArray("jobs")
+            val applied = store.execute("/applications").getJSONArray("applications")
+            Triple(store.execute(path).getJSONArray("jobs"), saved, applied)
         }) { (list, saved, applied) ->
             savedIds.clear(); each(saved) { savedIds.add(it.getInt("id")) }
             appliedIds.clear(); each(applied) { appliedIds.add(it.getJSONObject("job").getInt("id")) }
@@ -357,14 +349,14 @@ class MainActivity : Activity() {
             text(content, "${list.length()} opportunities for you", 20f, true)
             if (list.length() == 0) {
                 emptyState("A fresh search?", "No opportunities match these filters. Try another skill or location.")
-                button(content, "Clear all filters") { jobs() }
+                button(content, "Clear all filters") { jobs(category = "All categories") }
             }
             each(list) { job -> jobCard(job, false) }
         }
     }
     private fun savedJobs() {
         screen("Your shortlist.", "A little inspiration for your next move. Saved jobs stay with your account.", "saved")
-        task({ api.request("/saved-jobs").getJSONArray("jobs") }) { list ->
+        task({ store.execute("/saved-jobs").getJSONArray("jobs") }) { list ->
             savedIds.clear(); each(list) { savedIds.add(it.getInt("id")) }
             if (list.length() == 0) {
                 emptyState("Make room for possibility.", "Tap Save job on any opportunity to find it here later.")
@@ -377,7 +369,7 @@ class MainActivity : Activity() {
         val id = job.getInt("id")
         val saved = id in savedIds
         button(parent, if (saved) "Remove saved" else "♡ Save job") {
-            task({ api.request("/saved-jobs/$id", if (saved) "DELETE" else "PUT") }) {
+            task({ store.execute("/saved-jobs/$id", if (saved) "DELETE" else "PUT") }) {
                 if (saved) savedIds.remove(id) else savedIds.add(id)
                 notice(if (saved) "Job removed from saved list" else "Job saved to your shortlist")
                 when (page) {
@@ -410,17 +402,18 @@ class MainActivity : Activity() {
             AlertDialog.Builder(this).setTitle(if (action == "close") "Close this vacancy?" else "Reopen this vacancy?")
                 .setMessage(if (action == "close") "New applications will stop. Existing applicants stay available." else "The vacancy will need administrator approval again.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Confirm") { _, _ ->
-                    task({ api.request("/employer/jobs/${job.getInt("id")}/status", "PATCH", json("action" to action)) }) { employerJobs() }
+                    task({ store.execute("/employer/jobs/${job.getInt("id")}/status", "PATCH", json("action" to action)) }) { employerJobs() }
                 }.show()
         }
     }
     private fun jobDetails(job: JSONObject, refreshed: Boolean = false) {
-        if (!refreshed) { task({ api.request("/jobs/${job.getInt("id")}") }) { jobDetails(it.getJSONObject("job"), true) }; return }
+        if (!refreshed) { task({ store.execute("/jobs/${job.getInt("id")}") }) { jobDetails(it.getJSONObject("job"), true) }; return }
         selectedJob = job
         screen(job.getString("title"), "${job.getString("company")} · ${job.getString("location")}", "detail")
         val box = card(); badge(box, job.getString("job_type"))
         text(box, job.optString("salary").ifBlank { "Salary not disclosed" }, 24f, true)
         if (job.optString("deadline").isNotBlank()) badge(box, "Apply by ${job.getString("deadline")} (UTC)")
+        text(box, job.optString("category", "Other"), 14f, true)
         text(box, "Role in brief", 20f, true)
         val description = job.getString("description")
         text(box, job.optString("role_highlights").ifBlank { description.take(280) + if (description.length > 280) "…" else "" })
@@ -440,7 +433,7 @@ class MainActivity : Activity() {
             button(content, "View application record", true) { applications() }
         } else if (available) button(content, "Apply Now →", true) {
             draftJob = job; draftIntroduction = ""; draftAvailability = "Immediately"
-            task({ api.request("/me") }) { user = it.getJSONObject("user"); if (user!!.optBoolean("profile_complete")) applicationStep(1) else profile() }
+            task({ store.execute("/me") }) { user = it.getJSONObject("user"); if (user!!.optBoolean("profile_complete")) applicationStep(1) else profile() }
         } else badge(content, "This vacancy is no longer available", true)
         if (available || job.getInt("id") in savedIds) saveButton(content, job)
         button(content, "Share opportunity") {
@@ -503,10 +496,10 @@ class MainActivity : Activity() {
                 box.addView(confirmation)
                 button(content, "Submit application", true) {
                     if (!confirmation.isChecked) notice("Please confirm your details before submitting.")
-                    else task({ api.request("/jobs/${job.getInt("id")}/apply", "POST", json("introduction" to draftIntroduction, "availability" to draftAvailability).put("consent", true)) }) {
+                    else task({ store.execute("/jobs/${job.getInt("id")}/apply", "POST", json("introduction" to draftIntroduction, "availability" to draftAvailability).put("consent", true)) }) {
                         appliedIds.add(job.getInt("id")); draftJob = null; applyStep = 0
                         screen("Application sent!", "${job.getString("company")} can now review your application.", "applications")
-                        val success = card(); badge(success, "APPLIED ✓")
+                        val success = card(); badge(success, "SUBMITTED ✓")
                         text(success, job.getString("title"), 20f, true)
                         text(success, "You can follow status updates in Applications. The employer may contact you using your profile details.")
                         button(content, "Track application", true) { applicantJobId = job.getInt("id"); applicationFilter = "All statuses"; applications() }
@@ -520,7 +513,7 @@ class MainActivity : Activity() {
     }
     private fun profile() {
         screen(if (onboarding) "Complete your profile." else "Your profile.", "Save your details to continue your recruitment journey.", "profile")
-        task({ api.request("/me") }) { response ->
+        task({ store.execute("/me") }) { response ->
             user = response.getJSONObject("user")
             val u = user!!; val draft = profileDraft ?: u
             val graduate = u.getString("role") == "graduate"
@@ -546,7 +539,7 @@ class MainActivity : Activity() {
             captureForm = { profileDraft = JSONObject().apply { fields.forEach { (key, value) -> put(key, value.text.toString()) } } }
             button(content, "Save profile", true) {
                 captureForm?.invoke(); val data = profileDraft!!
-                task({ api.request("/me", "PUT", data) }) {
+                task({ store.execute("/me", "PUT", data) }) {
                     user = it.getJSONObject("user"); captureForm = null; profileDraft = null; notice("Profile saved")
                     if (user!!.optBoolean("profile_complete")) {
                         onboarding = false
@@ -573,7 +566,7 @@ class MainActivity : Activity() {
 
     private fun employerHome() {
         screen("Your hiring desk.", "Your vacancies and candidate pipeline in one place.", "employer_home")
-        task({ Pair(api.request("/employer/jobs").getJSONArray("jobs"), api.request("/applications").getJSONArray("applications")) }) { (jobs, applications) ->
+        task({ Pair(store.execute("/employer/jobs").getJSONArray("jobs"), store.execute("/applications").getJSONArray("applications")) }) { (jobs, applications) ->
             var live = 0; var pending = 0
             each(jobs) { if (it.optBoolean("available")) live++; if (it.getString("status") == "pending") pending++ }
             metrics(content, live.toString() to "Active jobs", pending.toString() to "Pending", applications.length().toString() to "Applications")
@@ -595,6 +588,7 @@ class MainActivity : Activity() {
         text(parent, job.optString("title"), 22f, true)
         text(parent, "${job.optString("company", user?.optString("company") ?: "")} · ${job.optString("location")} · ${job.optString("job_type")}")
         text(parent, "Salary: ${job.optString("salary").ifBlank { "Not disclosed" }}", 15f, true)
+        text(parent, "Category: ${job.optString("category", "Other")}", 14f)
         text(parent, "Deadline: ${job.optString("deadline").ifBlank { "None" }} (UTC)", 14f)
         if (job.optString("company_location").isNotBlank()) text(parent, "Company location: ${job.getString("company_location")}", 14f)
         for ((key, title) in listOf("company_about" to "About the company", "description" to "Description", "role_highlights" to "Role highlights", "skills" to "Required skills", "eligibility" to "Eligibility")) {
@@ -602,7 +596,7 @@ class MainActivity : Activity() {
         }
     }
     private fun employerDetails(job: JSONObject, refreshed: Boolean = false) {
-        if (!refreshed) { task({ api.request("/jobs/${job.getInt("id")}") }) { employerDetails(it.getJSONObject("job"), true) }; return }
+        if (!refreshed) { task({ store.execute("/jobs/${job.getInt("id")}") }) { employerDetails(it.getJSONObject("job"), true) }; return }
         selectedJob = job
         screen("Vacancy details.", "Review the role and its applications.", "employer_detail")
         fullJob(card(), job)
@@ -616,7 +610,7 @@ class MainActivity : Activity() {
     private fun employerJobs() {
         screen("Your hiring desk.", "Manage your entry-level vacancies.", "employer")
         button(content, "+ Post a vacancy", true) { startJob() }
-        task({ api.request("/employer/jobs") }) {
+        task({ store.execute("/employer/jobs") }) {
             val jobs = it.getJSONArray("jobs")
             var live = 0; var pending = 0
             each(jobs) { job -> if (job.optBoolean("available")) live++; if (job.getString("status") == "pending") pending++ }
@@ -625,12 +619,24 @@ class MainActivity : Activity() {
             each(jobs) { job -> jobCard(job, true) }
         }
     }
-    private fun jobForm(job: JSONObject?) {
+    private fun jobForm(job: JSONObject?, employers: JSONArray? = null) {
         captureForm?.invoke(); captureForm = null
+        if (user!!.getString("role") == "admin" && employers == null) {
+            task({ store.execute("/admin/overview").getJSONArray("users") }) { all ->
+                val eligible = JSONArray()
+                each(all) { if (it.getString("role") == "employer" && it.getBoolean("active")) eligible.put(it) }
+                if (eligible.length() == 0 && jobEditingId == 0) notice("Register or enable an employer first so someone can review applications.")
+                else jobForm(job, eligible)
+            }
+            return
+        }
         if (jobDraft == null) jobDraft = job?.let { JSONObject(it.toString()) } ?: JSONObject().put("company_about", user!!.optString("company_about"))
         val form = jobDraft!!
         screen(if (jobEditingId == 0) "A new opportunity." else "Edit opportunity.", "New and edited vacancies require administrator approval.", "edit")
+        val ownerChoice = if (employers != null && jobEditingId == 0) select(content, "Employer receiving applications", Array(employers.length()) { "${employers.getJSONObject(it).getString("company")} · ${employers.getJSONObject(it).getString("email")}" },
+            (0 until employers.length()).firstOrNull { employers.getJSONObject(it).getInt("id") == form.optInt("employer_id") }?.let { "${employers.getJSONObject(it).getString("company")} · ${employers.getJSONObject(it).getString("email")}" } ?: "") else null
         val fields = linkedMapOf<String, EditText>()
+        if (user!!.getString("role") == "admin") fields["company"] = input(content, "Company name", form.optString("company"))
         for ((key, label) in listOf("title" to "Job title", "location" to "Location", "skills" to "Required skills", "salary" to "Salary / stipend", "description" to "Description · suitable for fresh graduates")) {
             fields[key] = input(content, label, form.optString(key), key == "description")
         }
@@ -641,6 +647,7 @@ class MainActivity : Activity() {
             }
         }
         val type = select(content, "Job type", arrayOf("Full-time", "Part-time", "Internship", "Contract"), form.optString("job_type", "Full-time"))
+        val category = select(content, "Category", LocalStore.CATEGORIES, form.optString("category", "Other"))
         var deadline = form.optString("deadline")
         val dateLabel = text(content, if (deadline.isBlank()) "No application deadline" else "Deadline: $deadline (UTC)", 14f, true)
         button(content, "Choose application deadline") {
@@ -655,7 +662,9 @@ class MainActivity : Activity() {
         captureForm = {
             jobDraft = JSONObject().apply {
                 fields.forEach { (key, value) -> put(key, value.text.toString()) }
-                put("job_type", type.selectedItem.toString()); put("deadline", deadline); put("company", user!!.optString("company"))
+                put("job_type", type.selectedItem.toString()); put("deadline", deadline); put("category", category.selectedItem.toString())
+                if (user!!.getString("role") != "admin") put("company", user!!.optString("company"))
+                if (ownerChoice != null) put("employer_id", employers!!.getJSONObject(ownerChoice.selectedItemPosition).getInt("id"))
             }
         }
         button(content, "Preview vacancy", true) {
@@ -667,7 +676,7 @@ class MainActivity : Activity() {
     }
     private fun cancelJobDraft() {
         AlertDialog.Builder(this).setTitle("Discard vacancy draft?").setMessage("Unsaved changes will be lost.")
-            .setNegativeButton("Keep editing", null).setPositiveButton("Discard") { _, _ -> captureForm = null; jobDraft = null; jobEditingId = 0; employerJobs() }.show()
+            .setNegativeButton("Keep editing", null).setPositiveButton("Discard") { _, _ -> captureForm = null; jobDraft = null; jobEditingId = 0; if (user!!.getString("role") == "admin") adminJobs() else employerJobs() }.show()
     }
     private fun jobPreview() {
         captureForm?.invoke(); captureForm = null
@@ -675,8 +684,8 @@ class MainActivity : Activity() {
         screen("Preview vacancy.", "Review every detail before sending it for approval.", "preview")
         fullJob(card(), data)
         button(content, "Submit for approval", true) {
-            task({ api.request(if (jobEditingId == 0) "/employer/jobs" else "/jobs/$jobEditingId", if (jobEditingId == 0) "POST" else "PUT", data) }) {
-                jobDraft = null; jobEditingId = 0; notice("Submitted for administrator approval"); employerJobs()
+            task({ store.execute(if (jobEditingId == 0) { if (user!!.getString("role") == "admin") "/admin/jobs" else "/employer/jobs" } else "/jobs/$jobEditingId", if (jobEditingId == 0) "POST" else "PUT", data) }) {
+                jobDraft = null; jobEditingId = 0; notice("Submitted for administrator approval"); if (user!!.getString("role") == "admin") adminJobs() else employerJobs()
             }
         }
         button(content, "Back to edit") { jobForm(jobDraft) }
@@ -685,17 +694,18 @@ class MainActivity : Activity() {
     private fun applications(filter: String = applicationFilter) {
         applicationFilter = filter
         val employer = user!!.getString("role") == "employer"
-        screen(if (employer) "Meet your applicants." else "Every step forward.", if (employer) "Review candidates and update their application status." else "Track the progress of your applications.", "applications")
+        val administrator = user!!.getString("role") == "admin"
+        screen(if (administrator) "Application records." else if (employer) "Meet your applicants." else "Every step forward.", if (administrator) "Review and remove application records on this device." else if (employer) "Review candidates and update their application status." else "Track the progress of your applications.", "applications")
         if (applicantJobId != 0) button(content, "Show all applications") { applicantJobId = 0; applications() }
-        task({ api.request("/applications" + if (applicantJobId != 0) "?job_id=$applicantJobId" else "") }) {
+        task({ store.execute("/applications" + if (applicantJobId != 0) "?job_id=$applicantJobId" else "") }) {
             val list = it.getJSONArray("applications")
             var active = 0; var shortlisted = 0
             each(list) { a ->
-                if (a.getString("status") in listOf("Applied", "Under Review", "Shortlisted")) active++
+                if (a.getString("status") in listOf("Submitted", "Under Review", "Shortlisted")) active++
                 if (a.getString("status") == "Shortlisted") shortlisted++
             }
             metrics(content, list.length().toString() to "Total", active.toString() to "Active", shortlisted.toString() to "Shortlisted")
-            val selected = select(content, "Filter applications", arrayOf("All statuses", "Applied", "Under Review", "Shortlisted", "Rejected", "Selected", "Withdrawn"), filter)
+            val selected = select(content, "Filter applications", arrayOf("All statuses", "Submitted", "Under Review", "Shortlisted", "Rejected", "Selected", "Withdrawn"), filter)
             button(content, "Update view") { applications(selected.selectedItem.toString()) }
             var matches = 0
             each(list) { application ->
@@ -705,9 +715,9 @@ class MainActivity : Activity() {
                 badge(box, application.getString("status").uppercase(), application.getString("status") == "Rejected")
                 text(box, job.getString("title"), 21f, true)
                 text(box, "${job.getString("company")} • ${application.getString("created_at").take(10)}")
-                if (!employer) {
+                if (!employer && !administrator) {
                     val guidance = when (application.getString("status")) {
-                        "Applied" -> "Your application has been sent. The employer can now review your profile."
+                        "Submitted" -> "Your application has been sent. The employer can now review your profile."
                         "Under Review" -> "The employer is reviewing your application. Keep your profile up to date."
                         "Shortlisted" -> "You're on the shortlist. Check your email for next steps from the employer."
                         "Withdrawn" -> "You withdrew this application. It remains in your history and cannot be resubmitted. The employer can no longer change its status."
@@ -715,21 +725,28 @@ class MainActivity : Activity() {
                         else -> "This application was not selected. Your next opportunity is still ahead."
                     }
                     text(box, guidance, 14f)
-                    if (application.getString("status") in listOf("Applied", "Under Review", "Shortlisted")) {
+                    if (application.getString("status") in listOf("Submitted", "Under Review", "Shortlisted")) {
                         button(box, "Withdraw application") {
                             AlertDialog.Builder(this).setTitle("Withdraw application?")
                                 .setMessage("This cannot be undone. You will not be able to apply to this same vacancy again.")
                                 .setNegativeButton("Keep application", null).setPositiveButton("Withdraw") { _, _ ->
-                                    task({ api.request("/applications/${application.getInt("id")}/withdraw", "POST", JSONObject()) }) { notice("Application withdrawn"); applications() }
+                                    task({ store.execute("/applications/${application.getInt("id")}/withdraw", "POST", JSONObject()) }) { notice("Application withdrawn"); applications() }
                                 }.show()
                         }
                     }
+                }
+                if (administrator) button(box, "Delete application record") {
+                    AlertDialog.Builder(this).setTitle("Delete application?")
+                        .setMessage("This permanently removes the application and its history. The graduate will be able to apply again if the vacancy is active.")
+                        .setNegativeButton("Cancel", null).setPositiveButton("Delete") { _, _ ->
+                            task({ store.execute("/applications/${application.getInt("id")}", "DELETE") }) { applications() }
+                        }.show()
                 }
                 if (application.optString("availability").isNotBlank()) text(box, "Available: ${application.getString("availability")}", 14f)
                 if (application.optString("introduction").isNotBlank()) {
                     text(box, "Candidate introduction", 14f, true); text(box, application.getString("introduction"), 14f)
                 }
-                if (employer) {
+                if (employer || administrator) {
                     text(box, graduate.getString("name"), 18f, true)
                     text(box, "${graduate.getString("email")}\n${graduate.optString("education")}\n${graduate.optString("skills")}")
                     if (graduate.getBoolean("has_resume")) button(box, "Save candidate resume") {
@@ -737,13 +754,13 @@ class MainActivity : Activity() {
                         startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply { type = "application/pdf"; addCategory(Intent.CATEGORY_OPENABLE); putExtra(Intent.EXTRA_TITLE, "candidate-resume.pdf") }, 11)
                     }
                     val next = application.optJSONArray("allowed_statuses") ?: JSONArray()
-                    if (next.length() > 0) {
+                    if (employer && next.length() > 0) {
                     val status = select(box, "Next recruitment step", Array(next.length()) { next.getString(it) })
                     button(box, "Update status", true) {
                         val data = json("status" to status.selectedItem.toString())
                         AlertDialog.Builder(this).setTitle("Update application?").setMessage("Move ${graduate.getString("name")} to ${status.selectedItem}? Selected and Rejected are final.")
                             .setNegativeButton("Cancel", null).setPositiveButton("Update") { _, _ ->
-                                task({ api.request("/applications/${application.getInt("id")}", "PATCH", data) }) { notice("Status updated"); applications() }
+                                task({ store.execute("/applications/${application.getInt("id")}", "PATCH", data) }) { notice("Status updated"); applications() }
                             }.show()
                     }
                     }
@@ -754,7 +771,8 @@ class MainActivity : Activity() {
     }
     private fun admin() {
         screen("Portal overview.", "Review approvals and manage platform access.", "admin")
-        task({ api.request("/admin/overview") }) {
+        button(content, "Manage application records") { applicantJobId = 0; applications() }
+        task({ store.execute("/admin/overview") }) {
             val jobs = it.getJSONArray("jobs")
             metrics(content, it.getInt("graduates").toString() to "Graduates", it.getInt("employers").toString() to "Employers", jobs.length().toString() to "Vacancies")
             metrics(content, it.getInt("applications").toString() to "Applications", it.getInt("pending").toString() to "Pending")
@@ -772,9 +790,10 @@ class MainActivity : Activity() {
     private fun adminJobs(filter: String = "all") {
         adminFilter = filter
         screen("Manage vacancies.", "Review active, pending, rejected, closed and expired roles.", "admin_jobs")
+        button(content, "+ Add vacancy", true) { jobDraft = null; jobEditingId = 0; jobForm(null) }
         val choice = select(content, "Listing status", arrayOf("all", "pending", "approved", "rejected", "closed", "expired"), filter)
         button(content, "Filter") { adminJobs(choice.selectedItem.toString()) }
-        task({ api.request("/admin/overview") }) { response ->
+        task({ store.execute("/admin/overview") }) { response ->
             var count = 0
             each(response.getJSONArray("jobs")) { job ->
                 if (filter == "all" || (filter == "expired" && job.optString("lifecycle") == "Expired") || (filter != "expired" && job.getString("status") == filter)) { count++; adminJobCard(job) }
@@ -783,33 +802,42 @@ class MainActivity : Activity() {
         }
     }
     private fun adminReview(job: JSONObject, refreshed: Boolean = false) {
-        if (!refreshed) { task({ api.request("/jobs/${job.getInt("id")}") }) { selectedJob = it.getJSONObject("job"); adminReview(selectedJob!!, true) }; return }
+        if (!refreshed) { task({ store.execute("/jobs/${job.getInt("id")}") }) { selectedJob = it.getJSONObject("job"); adminReview(selectedJob!!, true) }; return }
         screen("Review vacancy.", "Check company information and role requirements before deciding.", "admin_review")
         fullJob(card(), job)
         val statuses = if (job.getString("status") == "pending") listOf("approved", "rejected", "closed") else listOf("pending", "closed")
         for (status in statuses) button(content, when (status) { "approved" -> "Approve vacancy"; "rejected" -> "Reject vacancy"; "pending" -> "Return for review"; else -> "Close vacancy" }, status == "approved") {
             AlertDialog.Builder(this).setTitle("Confirm listing change").setMessage("Set this vacancy to $status?")
                 .setNegativeButton("Cancel", null).setPositiveButton("Confirm") { _, _ ->
-                    task({ api.request("/admin/jobs/${job.getInt("id")}", "PATCH", json("status" to status)) }) { adminJobs(adminFilter) }
+                    task({ store.execute("/admin/jobs/${job.getInt("id")}", "PATCH", json("status" to status)) }) { adminJobs(adminFilter) }
+                }.show()
+        }
+        button(content, "Edit vacancy") { jobEditingId = job.getInt("id"); jobDraft = JSONObject(job.toString()); jobForm(jobDraft) }
+        button(content, "View applications") { applicantJobId = job.getInt("id"); applicationFilter = "All statuses"; applications() }
+        button(content, "Delete vacancy") {
+            AlertDialog.Builder(this).setTitle("Permanently delete vacancy?")
+                .setMessage("This also deletes all applications and bookmarks for this vacancy. Close it instead if you want to keep those records.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Delete") { _, _ ->
+                    task({ store.execute("/admin/jobs/${job.getInt("id")}", "DELETE") }) { selectedJob = null; adminJobs(adminFilter) }
                 }.show()
         }
         button(content, "Back to jobs") { adminJobs(adminFilter) }
     }
     private fun adminUsers() {
         screen("Manage accounts.", "Enable or disable graduate and employer access.", "admin_users")
-        task({ api.request("/admin/overview") }) { response ->
+        task({ store.execute("/admin/overview") }) { response ->
             each(response.getJSONArray("users")) { u ->
                 val box = card(); text(box, u.getString("name"), 18f, true)
                 text(box, "${u.getString("email")}\n${u.getString("role")} · ${if (u.getBoolean("active")) "Active" else "Disabled"}")
                 if (u.getString("role") != "admin") button(box, if (u.getBoolean("active")) "Disable account" else "Enable account") {
                     AlertDialog.Builder(this).setTitle("Change account access?").setMessage(u.getString("email")).setNegativeButton("Cancel", null).setPositiveButton("Confirm") { _, _ ->
-                        task({ api.request("/admin/users/${u.getInt("id")}", "PATCH", JSONObject().put("active", !u.getBoolean("active"))) }) { adminUsers() }
+                        task({ store.execute("/admin/users/${u.getInt("id")}", "PATCH", JSONObject().put("active", !u.getBoolean("active"))) }) { adminUsers() }
                     }.show()
                 }
             }
         }
     }
-    @Deprecated("Activity result API compatible with the dependency-free prototype")
+    @Deprecated("Activity result API compatible with the native Android prototype")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         val uri = data?.data ?: return
@@ -826,12 +854,12 @@ class MainActivity : Activity() {
                     }
                     buffer.toByteArray()
                 } ?: throw IllegalArgumentException("Cannot open PDF.")
-                api.request("/me/resume", "POST", pdf = bytes)
+                store.execute("/me/resume", "POST", pdf = bytes)
             }) { user = it.getJSONObject("user"); notice("Resume uploaded"); profile() }
         } else if (requestCode == 11) {
             val id = pendingResumeUser
             task({
-                val bytes = api.download("/users/$id/resume")
+                val bytes = store.download("/users/$id/resume")
                 contentResolver.openOutputStream(uri)?.use { it.write(bytes) } ?: throw IllegalArgumentException("Cannot save PDF.")
             }) { notice("Resume saved") }
         }

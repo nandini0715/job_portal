@@ -12,7 +12,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** Device-bound encryption; backups are disabled by the manifest. */
 class SessionStore(context: Context) {
-    private val prefs = context.getSharedPreferences("secure_session", Context.MODE_PRIVATE)
+    private val prefs = context.getSharedPreferences("local_secure_session", Context.MODE_PRIVATE)
     private fun key(): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey("graduate_session", null) as? SecretKey)?.let { return it }

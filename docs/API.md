@@ -1,3 +1,5 @@
+> Archived: these endpoints belong to the retained Flask prototype. The current Android app uses local SQLite and makes no HTTP requests. See LOCAL_DESIGN.md and the root README.
+
 # REST API and database design
 
 Base path: `/api`. JSON requests use `Content-Type: application/json`. All routes except authentication and health require `Authorization: Bearer TOKEN`. Errors return `{"error":"message"}` and an HTTP status. Tokens expire after 12 hours; disabled users are rejected on each request.
