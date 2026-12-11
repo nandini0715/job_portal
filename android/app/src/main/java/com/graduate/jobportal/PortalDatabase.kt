@@ -9,7 +9,7 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 /** The device is the source of truth. No server or network connection is used. */
-class PortalDatabase(context: Context, name: String = "graduate_portal.db") : SQLiteOpenHelper(context, name, null, 1) {
+class PortalDatabase(context: Context, name: String = "graduate_portal.db") : SQLiteOpenHelper(context, name, null, 2) {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE users (
@@ -50,10 +50,11 @@ class PortalDatabase(context: Context, name: String = "graduate_portal.db") : SQ
             db.execSQL("""INSERT INTO jobs(employer_id,title,description,skills,location,category,job_type,company,company_about,eligibility,status,created_at)
                 VALUES(2,?,?,?,?,?,?,?,?,?,'approved',?)""", arrayOf(title, "Fictional entry-level vacancy. Learn with mentors and build practical skills. Fresh graduates are welcome.", skills, location, "Information Technology", if (title.contains("Intern")) "Internship" else "Full-time", "Demo NovaTech", "Fictional technology company for the college demonstration.", "Graduate or final-year student with relevant skills.", java.time.Instant.now().toString()))
         }
+        DemoJobs.insert(db)
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Future versions must use additive migrations, never drop user data.
-        check(oldVersion == newVersion) { "A database migration is required." }
+        // Runs once in the SQLiteOpenHelper upgrade transaction, preserving existing data.
+        if (oldVersion < 2) DemoJobs.insert(db)
     }
 }
 

@@ -144,6 +144,23 @@ class LocalStore(context: Context, databaseName: String = "graduate_portal.db") 
             db.execSQL("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES(?,?,?)", arrayOf(hashToken(fresh), record.getInt("id"), System.currentTimeMillis() + 43200000L))
             return JSONObject().put("token", fresh).put("user", user(record.getInt("id")))
         }
+        if (route == "/jobs" && method == "GET") {
+            val list = rows("SELECT id FROM jobs ORDER BY id DESC").map { job(it.getInt("id")) }.filter { j ->
+                j.getBoolean("available") && listOf("location", "skills", "job_type", "category").all { key ->
+                    val value = uri.getQueryParameter(key).orEmpty()
+                    value.isBlank() || if (key in listOf("category", "job_type")) j.getString(key).equals(value, true) else j.getString(key).contains(value, true)
+                } && uri.getQueryParameter("q").orEmpty().let { it.isBlank() || j.getString("title").contains(it, true) || j.getString("skills").contains(it, true) }
+            }
+            return JSONObject().put("jobs", JSONArray(list))
+        }
+        // Public detail reads expose only active, approved vacancies.
+        if (parts.size == 2 && parts[0] == "jobs" && method == "GET") {
+            val jid = parts[1].toIntOrNull() ?: fail("Invalid record ID.")
+            val listing = job(jid)
+            if (listing.getBoolean("available")) return JSONObject().put("job", listing)
+            if (token.isBlank()) fail("Vacancy unavailable.", 404)
+            // Signed-in owners / applicants retain access through the checks below.
+        }
         val u = authenticated(); val uid = u.getInt("id"); val role = u.getString("role")
         fun id(index: Int = 1) = parts.getOrNull(index)?.toIntOrNull() ?: fail("Invalid record ID.")
         fun resultJob(jid: Int) = JSONObject().put("job", job(jid))
@@ -169,15 +186,6 @@ class LocalStore(context: Context, databaseName: String = "graduate_portal.db") 
             if (pdf == null || pdf.size > 5 * 1024 * 1024 || !pdf.take(5).toByteArray().contentEquals("%PDF-".toByteArray())) fail("Choose a PDF smaller than 5 MB.")
             db.update("student_profile", ContentValues().apply { put("resume", pdf) }, "user_id=?", arrayOf(uid.toString()))
             return JSONObject().put("user", user(uid))
-        }
-        if (route == "/jobs" && method == "GET") {
-            val list = rows("SELECT id FROM jobs ORDER BY id DESC").map { job(it.getInt("id")) }.filter { j ->
-                j.getBoolean("available") && listOf("location", "skills", "job_type", "category").all { key ->
-                    val value = uri.getQueryParameter(key).orEmpty()
-                    value.isBlank() || if (key in listOf("category", "job_type")) j.getString(key).equals(value, true) else j.getString(key).contains(value, true)
-                } && uri.getQueryParameter("q").orEmpty().let { it.isBlank() || j.getString("title").contains(it, true) || j.getString("skills").contains(it, true) }
-            }
-            return JSONObject().put("jobs", JSONArray(list))
         }
         if (parts.size == 2 && parts[0] == "jobs" && method == "GET") {
             val j = job(id())

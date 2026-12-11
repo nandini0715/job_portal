@@ -1,0 +1,7 @@
+<resources>
+<style name="AppTheme" parent="BaseAppTheme">
+<item name="android:windowLightNavigationBar">true</item>
+<item name="android:windowSplashScreenBackground">#F6F9FE</item>
+<item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher</item>
+</style>
+</resources>

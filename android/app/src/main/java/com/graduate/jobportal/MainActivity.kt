@@ -39,8 +39,8 @@ class MainActivity : Activity() {
     private var draftIntroduction = ""
     private var draftAvailability = "Immediately"
     private var applyStep = 0
-    private val ink = Color.rgb(30, 48, 44)
-    private val green = Color.rgb(35, 108, 88)
+    private val ink = Color.rgb(25, 30, 49)
+    private val blue = Color.rgb(24, 53, 112)
     private val session by lazy { SessionStore(this) }
     private var onboarding = false
     private var selectedJob: JSONObject? = null
@@ -52,6 +52,7 @@ class MainActivity : Activity() {
     private var applicantJobId = 0
     private var adminFilter = "all"
     private var employerPosting = false
+    private var resumeWorkflow = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -67,18 +68,17 @@ class MainActivity : Activity() {
         account = findViewById(R.id.account)
         account.isAllCaps = false
         account.stateListAnimator = null
-        account.background = rounded(Color.WHITE, 12, Color.rgb(223, 230, 224))
-        account.setTextColor(green)
+        account.background = rounded(Color.WHITE, 12, Color.rgb(219, 230, 245))
+        account.setTextColor(blue)
         // Restore an encrypted session for this device’s SQLite database.
         account.setOnClickListener {
             if (busy) return@setOnClickListener
             if (page == "apply") { cancelApplication(); return@setOnClickListener }
             if (page in listOf("edit", "preview")) { cancelJobDraft(); return@setOnClickListener }
-            if (user == null) storageInfo() else AlertDialog.Builder(this).setItems(arrayOf("My profile", "Local storage", "Log out")) { _, which ->
-                if (which == 0) profile() else if (which == 1) storageInfo() else { task({ store.execute("/auth/logout", "POST") }) { clearSession(); login() } }
-            }.show()
+            if (user == null) storageInfo() else settings()
         }
         pendingResumeUser = savedInstanceState?.getInt("resumeUser") ?: 0
+        resumeWorkflow = savedInstanceState != null
         restoreSession()
     }
 
@@ -103,9 +103,8 @@ class MainActivity : Activity() {
     override fun onPause() { saveWorkflow(); super.onPause() }
     private fun restoreSession() {
         store.token = session.get("token") ?: ""
-        if (store.token.isBlank()) { login(); return }
-        screen("Welcome back.", "Restoring your session…", "restore")
-        button(content, "Retry", true) { restoreSession() }
+        if (store.token.isBlank()) { jobs(); return }
+        jobs(loadJobs = false)
         task({
             val response = store.execute("/me")
             if (response.getJSONObject("user").getString("role") == "graduate") {
@@ -128,10 +127,14 @@ class MainActivity : Activity() {
             jobDraft = state.optJSONObject("jobDraft"); jobEditingId = state.optInt("editingId")
             profileDraft = state.optJSONObject("profileDraft"); applicantJobId = state.optInt("applicantJobId")
             employerPosting = state.optBoolean("employerPosting"); adminFilter = state.optString("adminFilter", "all")
-            if (onboarding && !user!!.optBoolean("profile_complete")) profile()
+            if (!resumeWorkflow) jobs()
+            else if (onboarding && !user!!.optBoolean("profile_complete")) profile()
             else when (state.optString("page")) {
+                "jobs" -> jobs(lastQuery, lastLocation, lastKind)
                 "apply" -> if (draftJob != null) applicationStep(applyStep.coerceIn(1, 3)) else home()
                 "profile" -> profile()
+                "settings" -> settings()
+                "messages" -> messages()
                 "saved" -> savedJobs()
                 "applications" -> applications()
                 "detail" -> selectedJob?.let { jobDetails(it) } ?: home()
@@ -156,7 +159,7 @@ class MainActivity : Activity() {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private fun text(parent: LinearLayout, value: String, size: Float = 15f, bold: Boolean = false): TextView {
         return TextView(this).also {
-            it.text = value; it.textSize = size; it.setTextColor(if (bold) ink else Color.rgb(94, 111, 104)); it.setLineSpacing(dp(2).toFloat(), 1f)
+            it.text = value; it.textSize = size; it.setTextColor(if (bold) ink else Color.rgb(103, 110, 130)); it.setLineSpacing(dp(2).toFloat(), 1f)
             if (bold) it.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             it.setPadding(0, dp(2), 0, dp(7)); parent.addView(it)
         }
@@ -166,12 +169,13 @@ class MainActivity : Activity() {
             it.text = label; it.isAllCaps = false; it.textSize = 14f
             it.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             it.stateListAnimator = null
-            it.minHeight = dp(48)
+            it.minHeight = dp(52)
+            if (primary) it.elevation = dp(2).toFloat()
             it.setPadding(dp(12), dp(8), dp(12), dp(8))
             it.background = android.graphics.drawable.RippleDrawable(
-                android.content.res.ColorStateList.valueOf(Color.argb(35, 32, 117, 96)),
-                rounded(if (primary) green else Color.WHITE, 12, if (primary) null else Color.rgb(221, 230, 224)), null)
-            it.setTextColor(if (primary) Color.WHITE else green)
+                android.content.res.ColorStateList.valueOf(Color.argb(32, 23, 100, 219)),
+                if (primary) gradient("#183570", "#244B8F") else rounded(Color.WHITE, 16, Color.rgb(219, 230, 245)), null)
+            it.setTextColor(if (primary) Color.WHITE else blue)
             parent.addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4); bottomMargin = dp(4) })
             it.setOnClickListener { if (!busy) action() }
         }
@@ -183,8 +187,8 @@ class MainActivity : Activity() {
             it.setText(value); it.textSize = 16f; it.setTextColor(ink)
             it.minHeight = dp(52)
             it.background = android.graphics.drawable.StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_focused), rounded(Color.WHITE, 12, green))
-                addState(intArrayOf(), rounded(Color.rgb(250, 251, 249), 12, Color.rgb(220, 227, 222)))
+                addState(intArrayOf(android.R.attr.state_focused), rounded(Color.WHITE, 12, blue))
+                addState(intArrayOf(), rounded(Color.rgb(249, 250, 254), 12, Color.rgb(225, 229, 239)))
             }
             it.setPadding(dp(14), dp(12), dp(14), dp(12))
             it.setSingleLine(!multiline)
@@ -204,24 +208,41 @@ class MainActivity : Activity() {
             it.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, values)
             it.setSelection(values.indexOf(selected).coerceAtLeast(0))
             it.setPadding(dp(12), 0, dp(12), 0)
-            it.background = rounded(Color.rgb(236, 244, 240), 12)
+            it.background = rounded(Color.rgb(237, 245, 255), 12)
             parent.addView(it, LinearLayout.LayoutParams(-1, dp(52)).apply { bottomMargin = dp(10) })
         }
     }
     private fun card(): LinearLayout {
         val view = layoutInflater.inflate(R.layout.item_card, content, false) as LinearLayout
-        view.background = rounded(Color.WHITE, 18, Color.rgb(229, 234, 228))
+        view.elevation = dp(2).toFloat()
+        view.background = rounded(Color.WHITE, 22, Color.rgb(235, 237, 246))
         content.addView(view)
         return view
     }
+    private fun tintedIcon(resource: Int, color: Int) =
+        ContextCompat.getDrawable(this, resource)!!.mutate().apply { setTint(color) }
+
+    private fun iconButton(parent: LinearLayout, icon: Int, label: String, primary: Boolean = false, action: () -> Unit): ImageButton {
+        return ImageButton(this).also {
+            it.contentDescription = label
+            it.setImageDrawable(tintedIcon(icon, if (primary) Color.WHITE else blue))
+            it.setPadding(dp(13), dp(13), dp(13), dp(13))
+            it.background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(Color.argb(30, 23, 100, 219)),
+                rounded(if (primary) blue else Color.WHITE, 18), null)
+            parent.addView(it, LinearLayout.LayoutParams(dp(48), dp(48)))
+            it.setOnClickListener { if (!busy) action() }
+        }
+    }
+
     private fun rounded(color: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {
         setColor(color); cornerRadius = dp(radius).toFloat()
         if (stroke != null) setStroke(dp(1), stroke)
     }
     private fun badge(parent: LinearLayout, label: String, negative: Boolean = false) {
         text(parent, label, 12f, true).apply {
-            setTextColor(if (negative) Color.rgb(151, 61, 61) else green)
-            background = rounded(if (negative) Color.rgb(255, 237, 234) else Color.rgb(231, 243, 235), 8)
+            setTextColor(if (negative) Color.rgb(151, 61, 61) else blue)
+            background = rounded(if (negative) Color.rgb(255, 237, 234) else Color.rgb(233, 243, 255), 8)
             setPadding(dp(10), dp(6), dp(10), dp(6))
             layoutParams = LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(12) }
         }
@@ -233,11 +254,11 @@ class MainActivity : Activity() {
             val tile = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(dp(14), dp(14), dp(10), dp(10))
-                background = rounded(if (index == 0) Color.rgb(228, 240, 232) else Color.WHITE, 16, Color.rgb(224, 233, 226))
+                background = rounded(if (index == 0) Color.rgb(229, 240, 255) else Color.WHITE, 16, Color.rgb(219, 230, 245))
             }
             row.addView(tile, LinearLayout.LayoutParams(0, -1, 1f).apply { if (index > 0) marginStart = dp(8) })
-            text(tile, value, 24f, true).setTextColor(green)
-            text(tile, label, 12f).setTextColor(Color.rgb(92, 110, 101))
+            text(tile, value, 24f, true).setTextColor(blue)
+            text(tile, label, 12f).setTextColor(Color.rgb(103, 110, 130))
         }
     }
     private fun emptyState(title: String, message: String) {
@@ -246,27 +267,45 @@ class MainActivity : Activity() {
     private fun screen(title: String, subtitle: String, key: String) {
         captureForm?.invoke(); captureForm = null
         page = key; content.removeAllViews(); navigation.removeAllViews()
+        (account.parent as View).visibility = if (key == "jobs") View.GONE else View.VISIBLE
+        content.background = if (key == "jobs") ContextCompat.getDrawable(this, R.drawable.home_surface) else null
         findViewById<ScrollView>(R.id.scroll).scrollTo(0, 0)
-        account.text = if (user == null) "Local mode" else "Account"
+        account.text = if (user == null) "About" else "Settings"
         navigation.visibility = if (user == null) View.GONE else View.VISIBLE
-        text(content, if (user == null) "YOUR CAREER STARTS HERE" else "${user!!.getString("role").uppercase()} SPACE", 11f, true).setTextColor(green)
+        if (key != "jobs") {
+        text(content, if (user == null) "YOUR CAREER STARTS HERE" else "${user!!.getString("role").uppercase()} SPACE", 11f, true).setTextColor(blue)
         text(content, title, 25f, true); text(content, subtitle, 14f).setPadding(0, dp(2), 0, dp(16))
+        }
         if (user != null) {
             val items = when (user!!.getString("role")) {
-                "graduate" -> listOf(Triple("Home", "jobs", { jobs(lastQuery, lastLocation, lastKind) }), Triple("Saved Jobs", "saved", { savedJobs() }), Triple("Applications", "applications", { applicantJobId = 0; applications() }), Triple("Profile", "profile", { profile() }))
+                "graduate" -> listOf(Triple("Home", "jobs", { jobs(lastQuery, lastLocation, lastKind) }), Triple("Saved", "saved", { savedJobs() }), Triple("Applied", "applications", { applicantJobId = 0; applications() }), Triple("Profile", "profile", { profile() }))
                 "employer" -> listOf(Triple("Home", "employer_home", { employerHome() }), Triple("My jobs", "employer", { employerJobs() }), Triple("Applicants", "applications", { applicantJobId = 0; applications() }), Triple("Profile", "profile", { profile() }))
                 else -> listOf(Triple("Dashboard", "admin", { admin() }), Triple("Jobs", "admin_jobs", { adminJobs() }), Triple("Users", "admin_users", { adminUsers() }), Triple("Account", "profile", { profile() }))
             }
             for ((label, destination, action) in items) {
                 button(navigation, label, destination == key, action).apply {
+                    text = label
+                    contentDescription = label
                     textSize = 11f
-                    setPadding(dp(2), dp(4), dp(2), dp(4))
+                    setPadding(dp(2), dp(9), dp(2), dp(5))
+                    val icon = when (destination) {
+                        "jobs", "employer_home", "admin" -> R.drawable.ic_home
+                        "saved" -> R.drawable.ic_saved
+                        "applications" -> R.drawable.ic_applications
+                        "profile" -> R.drawable.ic_profile
+                        "admin_users" -> R.drawable.ic_users
+                        else -> R.drawable.ic_jobs
+                    }
+                    val tint = if (destination == key) blue else Color.rgb(101, 116, 139)
+                    setCompoundDrawablesWithIntrinsicBounds(null, tintedIcon(icon, tint), null, null)
+                    compoundDrawablePadding = dp(4)
+                    elevation = 0f
                     background = android.graphics.drawable.RippleDrawable(
-                        android.content.res.ColorStateList.valueOf(Color.argb(30, 35, 108, 88)),
-                        rounded(if (destination == key) Color.rgb(228, 240, 232) else Color.WHITE, 12), null)
-                    setTextColor(if (destination == key) green else Color.rgb(108, 121, 114))
+                        android.content.res.ColorStateList.valueOf(Color.argb(30, 23, 100, 219)),
+                        rounded(if (destination == key) Color.rgb(229, 240, 255) else Color.WHITE, 18), null)
+                    setTextColor(tint)
                     isSelected = destination == key
-                    layoutParams = LinearLayout.LayoutParams(0, dp(50), 1f).apply { marginStart = dp(3); marginEnd = dp(3) }
+                    layoutParams = LinearLayout.LayoutParams(0, dp(68), 1f).apply { marginStart = dp(3); marginEnd = dp(3) }
                 }
             }
         }
@@ -282,7 +321,11 @@ class MainActivity : Activity() {
                 busy = false; progress.visibility = View.INVISIBLE
                 result.fold(done) { error ->
                     if (error is StoreException && error.status == 401) {
-                        clearSession(); login()
+                        if (page !in listOf("login", "register")) {
+                            clearSession(); jobs()
+                            notice("Your session ended. You can browse jobs or sign in again.")
+                            return@fold
+                        }
                     }
                     AlertDialog.Builder(this).setTitle("Couldn't complete request")
                         .setMessage(error.message ?: "Unable to read or save local data. Please try again.")
@@ -294,7 +337,74 @@ class MainActivity : Activity() {
     private fun json(vararg pairs: Pair<String, String>) = JSONObject().apply { pairs.forEach { put(it.first, it.second) } }
     private fun each(array: JSONArray, action: (JSONObject) -> Unit) { for (i in 0 until array.length()) action(array.getJSONObject(i)) }
     private fun notice(message: String) { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
-    private fun home() { when (user!!.getString("role")) { "graduate" -> jobs(lastQuery, lastLocation, lastKind); "employer" -> employerHome(); else -> admin() } }
+    private fun requireSignIn(): Boolean {
+        if (user != null) return true
+        login()
+        notice("Please sign in to use this feature.")
+        return false
+    }
+    private fun home() { if (user == null) { jobs(); return }; when (user!!.getString("role")) { "graduate" -> jobs(lastQuery, lastLocation, lastKind); "employer" -> employerHome(); else -> admin() } }
+
+
+    private fun gradient(start: String, end: String) = GradientDrawable(
+        GradientDrawable.Orientation.TL_BR, intArrayOf(Color.parseColor(start), Color.parseColor(end))
+    ).apply { cornerRadius = dp(22).toFloat() }
+
+    private fun welcome() {
+        screen("Find the right job.\nBuild your future.", "Your next chapter starts with GraduateLaunch.", "welcome")
+        val art = ImageView(this).apply { setImageResource(R.drawable.career_art); adjustViewBounds = true }
+        content.addView(art, LinearLayout.LayoutParams(-1, dp(270)))
+        text(content, "Discover. Apply. Grow.", 25f, true)
+        text(content, "Explore graduate opportunities, create a profile that stands out, and follow every step of your application.", 17f)
+        button(content, "Get started →", true) {
+            getPreferences(0).edit().putBoolean("introduced", true).apply(); login()
+        }
+    }
+
+    private fun settings() {
+        if (!requireSignIn()) return
+        screen("Settings", "Your account, your preferences.", "settings")
+        val box = card()
+        text(box, user!!.getString("name"), 22f, true)
+        text(box, user!!.getString("email"))
+        button(box, "Edit profile →") { profile() }
+        button(box, "Application updates →") { messages() }
+        button(box, "About local storage") { storageInfo() }
+        val preferences = getPreferences(0)
+        val updates = Switch(this).apply {
+            text = "Show application updates"
+            isChecked = preferences.getBoolean("updates", true)
+            setPadding(dp(8), dp(12), dp(8), dp(12))
+            setOnCheckedChangeListener { _, checked -> preferences.edit().putBoolean("updates", checked).apply() }
+        }
+        box.addView(updates)
+        button(content, "Log out") {
+            task({ store.execute("/auth/logout", "POST") }) { clearSession(); jobs() }
+        }
+        button(content, "Back to home") { home() }
+    }
+
+    private fun messages() {
+        if (!requireSignIn()) return
+        screen("Application updates", "The current status of your application records.", "messages")
+        if (!getPreferences(0).getBoolean("updates", true)) {
+            emptyState("Updates are paused", "Enable application updates in Settings.")
+            button(content, "Open settings") { settings() }
+            return
+        }
+        task({ store.execute("/applications").getJSONArray("applications") }) { list ->
+            if (list.length() == 0) emptyState("Your next chapter is waiting", "Application updates will appear here after an application is submitted.")
+            each(list) { application ->
+                val job = application.getJSONObject("job")
+                val box = card()
+                badge(box, application.getString("status"))
+                text(box, job.getString("company"), 18f, true)
+                text(box, job.getString("title"), 15f)
+                text(box, "Application submitted " + application.getString("created_at").take(10), 12f)
+                button(box, "View applications →") { applicantJobId = 0; applications() }
+            }
+        }
+    }
 
     private fun storageInfo() {
         AlertDialog.Builder(this).setTitle("Stored on this device")
@@ -303,7 +413,10 @@ class MainActivity : Activity() {
     }
 
     private fun login(register: Boolean = false) {
-        screen(if (register) "Your first step." else "Your career, one step closer.", "Entry-level opportunities. Real possibilities.", "login")
+        screen(if (register) "Your first step." else "Your career, one step closer.", "Entry-level opportunities. Real possibilities.", if (register) "register" else "login")
+        button(content, "← Back to home") { jobs(lastQuery, lastLocation, lastKind) }
+        val mark = ImageView(this).apply { setImageResource(R.drawable.career_art); adjustViewBounds = true }
+        content.addView(mark, LinearLayout.LayoutParams(-1, dp(120)))
         val box = card()
         text(box, if (register) "Create an account" else "Welcome back", 22f, true)
         val name = if (register) input(box, "Full name") else null
@@ -323,38 +436,131 @@ class MainActivity : Activity() {
         text(content, "Offline college demo • Data stays on this device", 12f)
     }
 
-    private fun jobs(q: String = "", location: String = "", kind: String = "All types", category: String = lastCategory) {
-        screen("Find your next step.", "Hi ${user!!.getString("name").substringBefore(" ")}, your career starts with one opportunity.", "jobs")
+    private fun jobs(q: String = "", location: String = "", kind: String = "All types", category: String = lastCategory, loadJobs: Boolean = true) {
+        screen("Find Your Dream Job", "Explore opportunities and start your career.", "jobs")
         lastQuery = q; lastLocation = location; lastKind = kind; lastCategory = category
-        val search = input(content, "Search title or skills", q)
+        val brand = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+        content.addView(brand)
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.ic_launcher); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        brand.addView(logo, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) })
+        text(brand, "GraduateLaunch", 20f, true).layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+        if (user != null) iconButton(brand, R.drawable.ic_settings, "Settings") { settings() }
+        val banner = layoutInflater.inflate(R.layout.home_welcome, content, false)
+        content.addView(banner)
+        if (user == null) {
+            button(content, "Get Started", true) { login() }
+        } else {
+            text(content, "Welcome, " + user!!.getString("name").substringBefore(" "), 14f, true)
+            if (user!!.getString("role") != "graduate") button(content, "Open my dashboard →", true) { home() }
+        }
+        val searchRow = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+        content.addView(searchRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(12) })
+        val search = EditText(this).apply {
+            hint = "Search for a job or skill"; setText(q); textSize = 14f; isSingleLine = true
+            setPadding(dp(14), dp(12), dp(12), dp(12)); background = rounded(Color.WHITE, 18, Color.parseColor("#DCE7F5"))
+            setTextColor(ink); setHintTextColor(Color.parseColor("#65748B"))
+            setCompoundDrawablesWithIntrinsicBounds(tintedIcon(R.drawable.ic_search, blue), null, null, null)
+            compoundDrawablePadding = dp(8)
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            contentDescription = "Search jobs"
+        }
+        searchRow.addView(search, LinearLayout.LayoutParams(0, dp(50), 1f))
         val filters = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
-        button(content, if (location.isNotBlank() || kind != "All types" || category != "All categories") "Filters • $category · $kind $location" else "Refine by category, location & type") {
+        val filterButton = iconButton(searchRow, R.drawable.ic_filters, "Show search filters", true) {
             filters.visibility = if (filters.visibility == View.GONE) View.VISIBLE else View.GONE
         }
+        filterButton.layoutParams = LinearLayout.LayoutParams(dp(50), dp(50)).apply { marginStart = dp(8) }
         content.addView(filters)
         val place = input(filters, "Location", location)
         val type = select(filters, "Job type", arrayOf("All types", "Full-time", "Part-time", "Internship", "Contract"), kind)
         val categoryChoice = select(filters, "Category", arrayOf("All categories") + LocalStore.CATEGORIES, category)
         captureForm = { lastQuery = search.text.toString(); lastLocation = place.text.toString(); lastKind = type.selectedItem.toString(); lastCategory = categoryChoice.selectedItem.toString() }
-        button(content, "Find opportunities", true) { jobs(search.text.toString(), place.text.toString(), type.selectedItem.toString(), categoryChoice.selectedItem.toString()) }
+        val searchAction = {
+            (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(search.windowToken, 0)
+            jobs(search.text.toString(), place.text.toString(), type.selectedItem.toString(), categoryChoice.selectedItem.toString())
+        }
+        search.setOnEditorActionListener { _, action, _ ->
+            if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH && !busy) { searchAction(); true } else false
+        }
+        button(filters, "Apply filters", true) { searchAction() }
+        button(filters, "Clear filters") { jobs(category = "All categories") }
+        val strip = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val chips = LinearLayout(this)
+        strip.addView(chips); content.addView(strip)
+        (arrayOf("All categories") + LocalStore.CATEGORIES).forEach { name ->
+            button(chips, if (name == "All categories") "All jobs" else name) {
+                jobs(search.text.toString(), place.text.toString(), type.selectedItem.toString(), name)
+            }.apply {
+                textSize = 12f
+                background = rounded(if (category == name) blue else Color.WHITE, 24)
+                setTextColor(if (category == name) Color.WHITE else ink)
+                isSelected = category == name
+                layoutParams = LinearLayout.LayoutParams(-2, dp(48)).apply { marginEnd = dp(8); bottomMargin = dp(16) }
+            }
+        }
+        if (!loadJobs) return
         val path = "/jobs?q=${Uri.encode(q)}&location=${Uri.encode(location)}&job_type=${Uri.encode(if (kind == "All types") "" else kind)}&category=${Uri.encode(if (category == "All categories") "" else category)}"
         task({
-            val saved = store.execute("/saved-jobs").getJSONArray("jobs")
-            val applied = store.execute("/applications").getJSONArray("applications")
+            val graduate = user?.optString("role") == "graduate"
+            val saved = if (graduate) store.execute("/saved-jobs").getJSONArray("jobs") else JSONArray()
+            val applied = if (graduate) store.execute("/applications").getJSONArray("applications") else JSONArray()
             Triple(store.execute(path).getJSONArray("jobs"), saved, applied)
         }) { (list, saved, applied) ->
             savedIds.clear(); each(saved) { savedIds.add(it.getInt("id")) }
             appliedIds.clear(); each(applied) { appliedIds.add(it.getJSONObject("job").getInt("id")) }
-            metrics(content, list.length().toString() to "Opportunities", saved.length().toString() to "Saved", applied.length().toString() to "Applications")
-            text(content, "${list.length()} opportunities for you", 20f, true)
+            if (list.length() > 0) {
+                text(content, "Featured opportunity", 18f, true)
+                homeJobCard(list.getJSONObject(0), true)
+            }
+            text(content, "Recommended jobs · ${list.length()}", 18f, true)
             if (list.length() == 0) {
                 emptyState("A fresh search?", "No opportunities match these filters. Try another skill or location.")
                 button(content, "Clear all filters") { jobs(category = "All categories") }
             }
-            each(list) { job -> jobCard(job, false) }
+            each(list) { job -> homeJobCard(job, false) }
         }
     }
+    private fun homeJobCard(job: JSONObject, featured: Boolean) {
+        val box = card()
+        box.background = if (featured) gradient("#132B59", "#244B8F") else rounded(Color.WHITE, 20, Color.parseColor("#EDF0F5"))
+        val heading = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+        box.addView(heading)
+        text(heading, job.getString("company").take(1).uppercase(), 22f, true).apply {
+            gravity = android.view.Gravity.CENTER; setTextColor(Color.WHITE)
+            background = rounded(if (featured) Color.parseColor("#0E2147") else blue, 16)
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+        }
+        val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        heading.addView(names, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) })
+        text(names, job.getString("company"), 12f).setTextColor(if (featured) Color.WHITE else Color.parseColor("#6D7585"))
+        text(names, job.getString("title"), 17f, true).setTextColor(if (featured) Color.WHITE else ink)
+        text(box, job.getString("location") + " · " + job.getString("job_type"), 12f).apply {
+            setPadding(0, dp(12), 0, dp(8)); if (featured) setTextColor(Color.WHITE)
+        }
+        val skillStrip = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val skills = LinearLayout(this); skillStrip.addView(skills); box.addView(skillStrip)
+        job.getString("skills").split(",").take(3).forEach { skill ->
+            text(skills, skill.trim(), 11f).apply {
+                setTextColor(if (featured) Color.WHITE else blue)
+                background = rounded(if (featured) Color.parseColor("#284A80") else Color.parseColor("#EBF3FF"), 9)
+                setPadding(dp(9), dp(6), dp(9), dp(6))
+                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6); bottomMargin = dp(10) }
+            }
+        }
+        text(box, job.optString("salary").ifBlank { "Salary not disclosed" }, 16f, true).apply { if (featured) setTextColor(Color.WHITE) }
+        if (job.getInt("id") in appliedIds) badge(box, "Applied ✓")
+        val actions = LinearLayout(this); box.addView(actions)
+        button(actions, "View job ↗", !featured) { detailOrigin = "jobs"; jobDetails(job) }
+        if (job.optBoolean("available", true) || job.getInt("id") in savedIds) saveButton(actions, job)
+        if (!job.optBoolean("available", true)) badge(box, "Applications closed", true)
+        for (i in 0 until actions.childCount) actions.getChildAt(i).layoutParams =
+            LinearLayout.LayoutParams(0, -2, 1f).apply { if (i > 0) marginStart = dp(8) }
+    }
+
     private fun savedJobs() {
+        if (!requireSignIn()) return
         screen("Your shortlist.", "A little inspiration for your next move. Saved jobs stay with your account.", "saved")
         task({ store.execute("/saved-jobs").getJSONArray("jobs") }) { list ->
             savedIds.clear(); each(list) { savedIds.add(it.getInt("id")) }
@@ -366,9 +572,11 @@ class MainActivity : Activity() {
         }
     }
     private fun saveButton(parent: LinearLayout, job: JSONObject) {
+        if (user != null && user!!.optString("role") != "graduate") return
         val id = job.getInt("id")
         val saved = id in savedIds
-        button(parent, if (saved) "Remove saved" else "♡ Save job") {
+        button(parent, if (saved) "Unsave job" else "Save job") {
+            if (!requireSignIn()) return@button
             task({ store.execute("/saved-jobs/$id", if (saved) "DELETE" else "PUT") }) {
                 if (saved) savedIds.remove(id) else savedIds.add(id)
                 notice(if (saved) "Job removed from saved list" else "Job saved to your shortlist")
@@ -382,6 +590,13 @@ class MainActivity : Activity() {
     }
     private fun jobCard(job: JSONObject, employer: Boolean) {
         val box = card()
+        if (!employer) {
+            box.background = gradient("#132B59", "#244B8F")
+            text(box, job.getString("company").take(1).uppercase(), 26f, true).apply {
+                setTextColor(Color.WHITE); background = rounded(Color.argb(40, 255, 255, 255), 12)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+            }
+        }
         val available = job.optBoolean("available", true)
         badge(box, if (employer) job.optString("lifecycle", job.getString("status")).uppercase() else if (!available) "Applications closed" else job.getString("job_type"), !available && !employer)
         text(box, job.getString("title"), 20f, true)
@@ -390,6 +605,10 @@ class MainActivity : Activity() {
         text(box, job.getString("skills"), 13f)
         if (job.optString("deadline").isNotBlank()) text(box, "Apply by ${job.getString("deadline")} · UTC", 12f, true)
         if (!employer && job.getInt("id") in appliedIds) badge(box, "Application on record ✓")
+        if (!employer) for (i in 0 until box.childCount) {
+            val child = box.getChildAt(i)
+            if (child is TextView && child.background == null) child.setTextColor(Color.WHITE)
+        }
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         box.addView(actions)
         button(actions, if (employer) "View vacancy →" else "View role →", true) {
@@ -410,7 +629,12 @@ class MainActivity : Activity() {
         if (!refreshed) { task({ store.execute("/jobs/${job.getInt("id")}") }) { jobDetails(it.getJSONObject("job"), true) }; return }
         selectedJob = job
         screen(job.getString("title"), "${job.getString("company")} · ${job.getString("location")}", "detail")
-        val box = card(); badge(box, job.getString("job_type"))
+        val hero = card().apply { background = gradient("#132B59", "#244B8F") }
+        text(hero, job.getString("company"), 16f).setTextColor(Color.WHITE)
+        text(hero, job.getString("title"), 25f, true).setTextColor(Color.WHITE)
+        text(hero, "⌖ " + job.getString("location"), 14f).setTextColor(Color.WHITE)
+        badge(hero, job.getString("job_type"))
+        val box = card(); badge(box, "JOB DESCRIPTION")
         text(box, job.optString("salary").ifBlank { "Salary not disclosed" }, 24f, true)
         if (job.optString("deadline").isNotBlank()) badge(box, "Apply by ${job.getString("deadline")} (UTC)")
         text(box, job.optString("category", "Other"), 14f, true)
@@ -428,10 +652,13 @@ class MainActivity : Activity() {
         text(company, job.optString("company_about").ifBlank { "The employer has not added a company introduction yet." }, 14f)
         text(company, "Role location: ${job.getString("location")} · ${job.getString("job_type")}", 13f)
         val available = job.optBoolean("available", true)
-        if (job.getInt("id") in appliedIds) {
+        if (user != null && user!!.optString("role") != "graduate") {
+            badge(content, "Applications are available to graduate accounts")
+        } else if (job.getInt("id") in appliedIds) {
             badge(content, "You've already applied")
             button(content, "View application record", true) { applications() }
         } else if (available) button(content, "Apply Now →", true) {
+            if (!requireSignIn()) return@button
             draftJob = job; draftIntroduction = ""; draftAvailability = "Immediately"
             task({ store.execute("/me") }) { user = it.getJSONObject("user"); if (user!!.optBoolean("profile_complete")) applicationStep(1) else profile() }
         } else badge(content, "This vacancy is no longer available", true)
@@ -512,10 +739,18 @@ class MainActivity : Activity() {
         button(content, "Cancel application") { cancelApplication() }
     }
     private fun profile() {
+        if (!requireSignIn()) return
         screen(if (onboarding) "Complete your profile." else "Your profile.", "Save your details to continue your recruitment journey.", "profile")
         task({ store.execute("/me") }) { response ->
             user = response.getJSONObject("user")
             val u = user!!; val draft = profileDraft ?: u
+            val identity = card()
+            text(identity, u.getString("name").take(1).uppercase(), 36f, true).apply {
+                gravity = android.view.Gravity.CENTER; setTextColor(blue)
+            }
+            text(identity, u.getString("name"), 23f, true).gravity = android.view.Gravity.CENTER
+            text(identity, u.getString("email"), 14f).gravity = android.view.Gravity.CENTER
+            badge(identity, if (u.getString("role") == "graduate") "Graduate profile" else u.getString("role").uppercase())
             val graduate = u.getString("role") == "graduate"
             val employer = u.getString("role") == "employer"
             if (graduate) {
@@ -692,6 +927,7 @@ class MainActivity : Activity() {
         button(content, "Cancel") { cancelJobDraft() }
     }
     private fun applications(filter: String = applicationFilter) {
+        if (!requireSignIn()) return
         applicationFilter = filter
         val employer = user!!.getString("role") == "employer"
         val administrator = user!!.getString("role") == "admin"
@@ -868,6 +1104,7 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         if (busy) return
         when {
+            page in listOf("login", "register", "welcome") -> jobs(lastQuery, lastLocation, lastKind)
             page == "apply" -> if (applyStep > 1) applicationStep(applyStep - 1) else cancelApplication()
             page == "profile" && draftJob != null -> if (user!!.optBoolean("profile_complete")) applicationStep(1) else cancelApplication()
             page == "preview" -> jobForm(jobDraft)
@@ -876,7 +1113,7 @@ class MainActivity : Activity() {
             page == "employer_detail" -> employerJobs()
             page == "admin_review" -> adminJobs(adminFilter)
             page == "applications" && applicantJobId != 0 -> { applicantJobId = 0; if (user!!.getString("role") == "employer" && selectedJob != null) employerDetails(selectedJob!!) else applications() }
-            onboarding -> AlertDialog.Builder(this).setTitle("Finish profile setup").setMessage("Complete your profile to continue, or log out from Account.").setPositiveButton("OK", null).show()
+            onboarding && page != "jobs" -> AlertDialog.Builder(this).setTitle("Finish profile setup").setMessage("Complete your profile to continue, or log out from Account.").setPositiveButton("OK", null).show()
             user != null && page !in listOf("jobs", "employer_home", "admin") -> home()
             else -> super.onBackPressed()
         }

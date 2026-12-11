@@ -42,7 +42,7 @@ class LocalStoreTest {
     }
     @Test fun completeRecruitmentJourneyWithoutNetwork() {
         val id = post()
-        login("graduate"); assertEquals(0, store.execute("/jobs?category=Design").getJSONArray("jobs").length())
+        login("graduate"); assertEquals(0, store.execute("/jobs?category=Design&q=Graduate%20Designer").getJSONArray("jobs").length())
         approve(id)
         login("graduate")
         assertEquals(id, store.execute("/jobs?category=Design&location=Pune&job_type=Full-time&q=Designer").getJSONArray("jobs").getJSONObject(0).getInt("id"))
@@ -60,7 +60,7 @@ class LocalStoreTest {
         reject(409) { store.execute("/applications/$aid", "PATCH", json("status" to "Rejected")) }
         store.execute("/employer/jobs/$id/status", "PATCH", json("action" to "close"))
         assertEquals(1, store.execute("/applications?job_id=$id").getJSONArray("applications").length())
-        login("graduate"); assertEquals(0, store.execute("/jobs?category=Design").getJSONArray("jobs").length())
+        login("graduate"); assertEquals(0, store.execute("/jobs?category=Design&q=Graduate%20Designer").getJSONArray("jobs").length())
         val permissions = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
         assertFalse(permissions.contains("android.permission.INTERNET"))
     }
@@ -128,10 +128,101 @@ class LocalStoreTest {
     @Test fun editReapprovalAndExpiredDeadline() {
         val id = post(); approve(id); login("employer")
         store.execute("/jobs/$id", "PUT", fields().put("title", "Edited"))
-        login("graduate"); assertEquals(0, store.execute("/jobs?category=Design").getJSONArray("jobs").length())
+        login("graduate"); assertEquals(0, store.execute("/jobs?category=Design&q=Edited").getJSONArray("jobs").length())
         approve(id)
         PortalDatabase(context, databaseName).use { it.writableDatabase.execSQL("UPDATE jobs SET deadline='2000-01-01' WHERE id=?", arrayOf(id)) }
-        login("graduate"); assertEquals(0, store.execute("/jobs?category=Design").getJSONArray("jobs").length())
+        login("graduate"); assertEquals(0, store.execute("/jobs?category=Design&q=Edited").getJSONArray("jobs").length())
         login("employer"); reject(400) { store.execute("/jobs/$id", "PUT", fields().put("deadline", "2000-01-01")) }
     }
+    @Test fun sampleCatalogHasUsableRolesInEveryCategory() {
+        login("graduate")
+        for (category in LocalStore.CATEGORIES) {
+            val jobs = store.execute("/jobs?category=" + android.net.Uri.encode(category)).getJSONArray("jobs")
+            assertTrue("Missing content for " + category, jobs.length() >= 2)
+            for (i in 0 until jobs.length()) {
+                val job = jobs.getJSONObject(i)
+                assertTrue(job.getString("description").isNotBlank())
+                assertTrue(job.getString("skills").isNotBlank())
+                assertTrue(job.getString("eligibility").isNotBlank())
+                assertTrue(job.getString("company_about").contains("Fictional", ignoreCase = true))
+            }
+        }
+        assertEquals(15, store.execute("/jobs").getJSONArray("jobs").length())
+        val design = store.execute("/jobs?category=Design").getJSONArray("jobs").getJSONObject(0).getInt("id")
+        store.execute("/saved-jobs/$design", "PUT")
+        apply(design)
+        assertEquals(1, store.execute("/applications").getJSONArray("applications").length())
+    }
+
+    @Test fun versionTwoUpgradePreservesRecordsAndSeedsOnlyOnce() {
+        // Versions 1 and 2 share a schema. Recreate the v1 three-job data fixture.
+        PortalDatabase(context, databaseName).use { helper ->
+            helper.writableDatabase.execSQL("DELETE FROM jobs WHERE id > 3")
+            helper.writableDatabase.execSQL("UPDATE jobs SET title='My edited vacancy' WHERE id=1")
+        }
+        apply(1)
+        store.execute("/saved-jobs/1", "PUT")
+        val token = store.token
+        store.close()
+        PortalDatabase(context, databaseName).use { it.writableDatabase.version = 1 }
+        store = LocalStore(context, databaseName).also { it.token = token }
+        assertEquals(15, store.execute("/jobs").getJSONArray("jobs").length())
+        assertEquals("My edited vacancy", store.execute("/jobs/1").getJSONObject("job").getString("title"))
+        assertEquals(1, store.execute("/saved-jobs").getJSONArray("jobs").length())
+        assertEquals(1, store.execute("/applications").getJSONArray("applications").length())
+        val sample = store.execute("/jobs?category=Design").getJSONArray("jobs").getJSONObject(0).getInt("id")
+        login("admin")
+        store.execute("/admin/jobs/$sample", "DELETE")
+        store.close()
+        store = LocalStore(context, databaseName)
+        login("graduate")
+        assertEquals(14, store.execute("/jobs").getJSONArray("jobs").length())
+        assertEquals(1, store.execute("/applications").getJSONArray("applications").length())
+    }
+
+    @Test fun guestsCanBrowseButCannotAccessPrivateDataOrWrite() {
+        val jobs = store.execute("/jobs").getJSONArray("jobs")
+        assertTrue(jobs.length() > 0)
+        val id = jobs.getJSONObject(0).getInt("id")
+        assertTrue(store.execute("/jobs/$id").getJSONObject("job").getBoolean("available"))
+        assertTrue(store.execute("/jobs?category=Design&q=Figma").getJSONArray("jobs").length() > 0)
+        for (path in listOf("/me", "/applications", "/saved-jobs", "/employer/jobs", "/admin/overview", "/admin/users")) {
+            reject(401) { store.execute(path) }
+        }
+        reject(401) { store.execute("/saved-jobs/$id", "PUT") }
+        reject(401) { store.execute("/jobs/$id/apply", "POST", json("consent" to true)) }
+        reject(401) { store.execute("/jobs/$id", "PUT", fields()) }
+        reject(401) { store.execute("/me", "PUT", json("name" to "Guest edit")) }
+        reject(401) { store.execute("/admin/jobs/$id", "DELETE") }
+        login("graduate")
+        assertEquals(0, store.execute("/applications").getJSONArray("applications").length())
+        assertEquals(0, store.execute("/saved-jobs").getJSONArray("jobs").length())
+    }
+
+    @Test fun publicCatalogHidesUnapprovedClosedExpiredAndInactiveJobs() {
+        val id = post()
+        store.token = ""
+        reject(404) { store.execute("/jobs/$id") }
+        assertEquals(0, store.execute("/jobs?q=Graduate%20Designer").getJSONArray("jobs").length())
+        approve(id)
+        store.token = ""
+        assertTrue(store.execute("/jobs/$id").getJSONObject("job").getBoolean("available"))
+        login("employer")
+        store.execute("/employer/jobs/$id/status", "PATCH", json("action" to "close"))
+        // Owners still have their existing access to closed listings.
+        assertFalse(store.execute("/jobs/$id").getJSONObject("job").getBoolean("available"))
+        store.token = ""
+        reject(404) { store.execute("/jobs/$id") }
+        PortalDatabase(context, databaseName).use {
+            it.writableDatabase.execSQL("UPDATE jobs SET status='approved',deadline='2000-01-01' WHERE id=?", arrayOf(id))
+        }
+        reject(404) { store.execute("/jobs/$id") }
+        PortalDatabase(context, databaseName).use {
+            it.writableDatabase.execSQL("UPDATE jobs SET deadline='' WHERE id=?", arrayOf(id))
+            it.writableDatabase.execSQL("UPDATE users SET active=0 WHERE id=2")
+        }
+        assertEquals(0, store.execute("/jobs").getJSONArray("jobs").length())
+        reject(404) { store.execute("/jobs/$id") }
+    }
+
 }

@@ -9,9 +9,9 @@ The Android app now runs entirely on the device using Kotlin, XML, AndroidX Core
 1. Open the `android` folder in Android Studio and let Gradle sync.
 2. Select an emulator or Android phone (Android 8.0 / API 26 or later).
 3. Run the `app` configuration.
-4. Sign in with a demo account or register a graduate/employer account.
+4. The app opens on Home. Browse and search active jobs without signing in; use Login or Register / Sign Up for saved jobs, applications and your profile.
 
-Demo emails: `graduate@demo.local`, `employer@demo.local`, `admin@demo.local`. All use `DemoPass123!`. Public registration cannot create administrators. Demo users and three fictional jobs are created once when the local database is first opened; no applications or bookmarks are seeded. The graduate must attach a PDF resume before applying.
+Demo emails: `graduate@demo.local`, `employer@demo.local`, `admin@demo.local`. All use `DemoPass123!`. Public registration cannot create administrators. Demo users and 15 fictional jobs across all six categories are created when the local database is first opened; no applications or bookmarks are seeded. The graduate must attach a PDF resume before applying. Database version 2 adds 12 detailed sample roles once to existing installations while preserving accounts, jobs, bookmarks and applications. Sample salaries are illustrative; deleted sample roles are not recreated on every launch.
 
 ## Local data and existing installations
 
@@ -54,3 +54,7 @@ See `docs/LOCAL_DESIGN.md` for the schema, requirements and workflow diagrams. N
 
 Validation completed: `assembleDebug lintDebug connectedDebugAndroidTest` succeeded on the Pixel 9 emulator; all 7 SQLite instrumentation tests passed. Lint reports no errors (SDK/localization warnings remain).
 Local admin login, dashboard counts and the employer-assignment field in Add vacancy were also checked on the emulator. The unsaved test form was discarded.
+
+### Public browsing
+
+Home is the launch screen, including for signed-out users. Guests can search active, approved jobs and read their details. Saving, applying and personal or administrative records require authentication. Login and Registration return to Home with the back button; login opens the role dashboard and registration continues to profile setup. Cold starts with a valid session open Home; recreation restores the current signed-in workflow.
